@@ -194,6 +194,14 @@ export default function App() {
       setFailedCandidates(status.failed || 0);
       setSkippedCandidates(status.skipped || 0);
 
+      // the queue is waiting (e.g. the AI service's daily limit): say so; it resumes by itself
+      if (status.processing && status.paused) {
+        setMessage(
+          (status.error || "The AI service is busy.") +
+            " Your resumes are safely queued and will continue automatically."
+        );
+      }
+
       // show the leaderboard as soon as the first candidate is graded
       if (rows.length > 0 && !switchedToResultsRef.current) {
         switchedToResultsRef.current = true;

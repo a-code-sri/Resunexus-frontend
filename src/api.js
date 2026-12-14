@@ -350,3 +350,35 @@ export async function sendChat({ message, history, weights }) {
 
     return await response.json();   // { answer, sources: [{id, name, kind}], cached }
 }
+
+// ---------------------------------------------------------------------------
+// Pause / resume the running scan (no resumes are sent to the AI while paused)
+// ---------------------------------------------------------------------------
+
+async function scanAction(path, fallbackMessage) {
+
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+        method: "POST",
+        headers: {
+            ...authHeaders(),
+        },
+    });
+
+    if (response.status === 401) {
+        localStorage.removeItem("token");
+        window.location.href = "/login";
+    }
+
+    if (!response.ok) {
+        let detail = fallbackMessage;
+        try {
+            detail = (await response.json()).detail || detail;
+        } catch { /* keep default */ }
+        throw new Error(detail);
+    }
+
+    return await response.json();
+}
+
+export const pauseScan = () => scanAction("/scan/pause", "Could not pause the scan.");
+export const resumeScan = () => scanAction("/scan/resume", "Could not resume the scan.");

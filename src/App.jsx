@@ -2,11 +2,11 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import "./index.css";
 
 import { Upload, Download, Search, ExternalLink, Layers, CheckCircle2, Loader2, FileText, BarChart3, RefreshCw, ChevronDown,
-  ChevronUp } from "lucide-react";
+  ChevronUp, Pause, Play } from "lucide-react";
 
 import { motion, AnimatePresence } from "motion/react";
 
-import { uploadJD, uploadCV, getStatus, getResults, downloadResults, saveCriterion, removeCriterion } from "./api.js";
+import { uploadJD, uploadCV, getStatus, getResults, downloadResults, saveCriterion, removeCriterion, pauseScan, resumeScan } from "./api.js";
 import CriteriaPanel from "./components/CriteriaPanel.jsx";
 import PreviewPanel from "./components/PreviewPanel.jsx";
 import ChatPanel from "./components/ChatPanel.jsx";
@@ -67,6 +67,8 @@ export default function App() {
   const [processedCandidates, setProcessedCandidates] = useState(0);
   const [failedCandidates, setFailedCandidates] = useState(0);
   const [skippedCandidates, setSkippedCandidates] = useState(0);
+  const [userPaused, setUserPaused] = useState(false);   // the user pressed "Pause scan"
+  const [pauseBusy, setPauseBusy] = useState(false);
   const [jdName, setJdName] = useState("");
   const [previewTarget, setPreviewTarget] = useState(null); // { kind: 'cv' | 'jd', id, name }
   const [chatEpoch, setChatEpoch] = useState(0);              // new JD -> fresh conversation
@@ -193,9 +195,12 @@ export default function App() {
       setTotalCandidates(status.total);
       setFailedCandidates(status.failed || 0);
       setSkippedCandidates(status.skipped || 0);
+      setUserPaused(Boolean(status.processing && status.user_paused));
 
-      // the queue is waiting (e.g. the AI service's daily limit): say so; it resumes by itself
-      if (status.processing && status.paused) {
+      if (status.processing && status.user_paused) {
+        setMessage("Scan paused. Nothing is sent to the AI until you resume.");
+      } else if (status.processing && status.paused) {
+        // the AI service itself is waiting (e.g. its daily limit); the queue resumes by itself
         setMessage(
           (status.error || "The AI service is busy.") +
             " Your resumes are safely queued and will continue automatically."
@@ -258,6 +263,7 @@ export default function App() {
           setProcessedCandidates(status.processed);
           setTotalCandidates(status.total);
           setFailedCandidates(status.failed || 0);
+          setUserPaused(Boolean(status.user_paused));
           setActiveTab("results");
           startPolling();
         }
@@ -279,6 +285,29 @@ export default function App() {
     }
   };
 
+  // Pause / resume the scan. The resume being graded at this moment still finishes.
+  const handleTogglePause = async () => {
+    if (pauseBusy) return;
+    setPauseBusy(true);
+    try {
+      if (userPaused) {
+        await resumeScan();
+        setUserPaused(false);
+        setMessage("Scan resumed.");
+      } else {
+        await pauseScan();
+        setUserPaused(true);
+        setMessage(
+          "Scan paused. The resume being graded right now will finish; nothing more is sent to the AI until you resume."
+        );
+      }
+    } catch (err) {
+      setMessage(err.message || "Could not change the scan state.");
+    } finally {
+      setPauseBusy(false);
+    }
+  };
+
   const handleRefresh = async () => {
     try {
       const status = await getStatus();
@@ -286,6 +315,7 @@ export default function App() {
       setProcessedCandidates(status.processed);
       setTotalCandidates(status.total);
       setFailedCandidates(status.failed || 0);
+      setUserPaused(Boolean(status.processing && status.user_paused));
       if (status.processing) startPolling();
 
       const data = await getResults();
@@ -674,9 +704,9 @@ export default function App() {
 
         <div className="flex items-center gap-3">
           {processing && (
-            <span className="text-sm font-medium text-indigo-600 flex items-center gap-2">
-              <Loader2 size={14} className="animate-spin" />
-              Processing...
+            <span className={`text-sm font-medium flex items-center gap-2 ${userPaused ? "text-amber-600" : "text-indigo-600"}`}>
+              {userPaused ? <Pause size={14} /> : <Loader2 size={14} className="animate-spin" />}
+              {userPaused ? "Paused" : "Processing..."}
             </span>
           )}
 
@@ -688,6 +718,32 @@ export default function App() {
               >
                 <RefreshCw size={16} />
               </button>
+
+              {processing && (
+                <button
+                  onClick={handleTogglePause}
+                  disabled={pauseBusy}
+                  title={
+                    userPaused
+                      ? "Continue sending resumes to the AI"
+                      : "Stop sending resumes to the AI for now (you can resume later)"
+                  }
+                  className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border transition-colors disabled:opacity-50 ${
+                    userPaused
+                      ? "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100"
+                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  {pauseBusy ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : userPaused ? (
+                    <Play size={14} />
+                  ) : (
+                    <Pause size={14} />
+                  )}
+                  {userPaused ? "Resume scan" : "Pause scan"}
+                </button>
+              )}
 
               {skills.length > 0 && (
                 <button
@@ -876,15 +932,15 @@ export default function App() {
                       </span>
                     )}
                     {processing && (
-                      <span className="ml-2 text-indigo-500 font-medium">
-                        · live updating...
+                      <span className={`ml-2 font-medium ${userPaused ? "text-amber-600" : "text-indigo-500"}`}>
+                        {userPaused ? "· paused" : "· live updating..."}
                       </span>
                     )}
                   </p>
                   {processing && totalCandidates > 0 && (
                     <div className="mt-2 h-1.5 w-64 bg-slate-100 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-indigo-500 transition-all duration-700"
+                        className={`h-full transition-all duration-700 ${userPaused ? "bg-amber-400" : "bg-indigo-500"}`}
                         style={{
                           width: `${Math.min(
                             100,

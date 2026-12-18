@@ -27,7 +27,7 @@ export async function login(email, password) {
     });
     if(response.status===401){
 
-        localStorage.removeItem("token");
+        localStorage.removeItem("access_token");
 
         window.location.href="/login";
 

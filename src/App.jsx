@@ -81,6 +81,7 @@ export default function App() {
   const pollingRef = useRef(null);
   const pollInFlightRef = useRef(false);
   const pollFailuresRef = useRef(0);
+  const lastProcessedRef = useRef(-1);
   const knownNamesRef = useRef(new Set());
   const switchedToResultsRef = useRef(false);
   const topScrollRef = useRef(null);
@@ -133,7 +134,7 @@ export default function App() {
         knownNamesRef.current = new Set(results.map(rowId));
         switchedToResultsRef.current = false;
         pollFailuresRef.current = 0;
-
+        lastProcessedRef.current = -1;
         // The server now grades resumes in the background and returns immediately.
         const data = await uploadCV(selectedFile);
 
@@ -166,31 +167,45 @@ export default function App() {
     pollInFlightRef.current = true;
 
     try {
-      const [status, data] = await Promise.all([getStatus(), getResults()]);
-      const rows = data.rows || [];
-
+      const status = await getStatus();
       pollFailuresRef.current = 0;
 
-      // highlight candidates that just arrived
-      const arrived = rows
-        .map(rowId)
-        .filter((name) => !knownNamesRef.current.has(name));
+      const shouldFetchResults =
+        status.processed !== lastProcessedRef.current || !status.processing;
 
-      if (arrived.length > 0) {
-        arrived.forEach((name) => knownNamesRef.current.add(name));
-        setFreshNames((prev) => new Set([...prev, ...arrived]));
-        setTimeout(() => {
-          setFreshNames((prev) => {
-            const next = new Set(prev);
-            arrived.forEach((name) => next.delete(name));
-            return next;
-          });
-        }, 3500);
+      if (shouldFetchResults) {
+        lastProcessedRef.current = status.processed;
+        const data = await getResults();
+        const rows = data.rows || [];
+
+        // highlight candidates that just arrived
+        const arrived = rows
+          .map(rowId)
+          .filter((name) => !knownNamesRef.current.has(name));
+
+        if (arrived.length > 0) {
+          arrived.forEach((name) => knownNamesRef.current.add(name));
+          setFreshNames((prev) => new Set([...prev, ...arrived]));
+          setTimeout(() => {
+            setFreshNames((prev) => {
+              const next = new Set(prev);
+              arrived.forEach((name) => next.delete(name));
+              return next;
+            });
+          }, 3500);
+        }
+
+        setResults(rows);
+        setSkills(data.skills || []);
+        setJdName(data.jdName || "");
+
+        // show the leaderboard as soon as the first candidate is graded
+        if (rows.length > 0 && !switchedToResultsRef.current) {
+          switchedToResultsRef.current = true;
+          setActiveTab("results");
+        }
       }
 
-      setResults(rows);
-      setSkills(data.skills || []);
-      setJdName(data.jdName || "");
       setProcessedCandidates(status.processed);
       setTotalCandidates(status.total);
       setFailedCandidates(status.failed || 0);
@@ -205,12 +220,6 @@ export default function App() {
           (status.error || "The AI service is busy.") +
             " Your resumes are safely queued and will continue automatically."
         );
-      }
-
-      // show the leaderboard as soon as the first candidate is graded
-      if (rows.length > 0 && !switchedToResultsRef.current) {
-        switchedToResultsRef.current = true;
-        setActiveTab("results");
       }
 
       if (!status.processing) {
@@ -249,7 +258,7 @@ export default function App() {
   const startPolling = useCallback(() => {
     clearInterval(pollingRef.current);
     pollOnce();
-    pollingRef.current = setInterval(pollOnce, 1500);
+    pollingRef.current = setInterval(pollOnce, 4000);
   }, [pollOnce]);
 
   useEffect(() => {
